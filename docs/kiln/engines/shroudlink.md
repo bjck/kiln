@@ -1,9 +1,20 @@
 # shroudlink mods on Kiln (kiln-shroudlink)
 
-Kiln runs unmodified mods for **shroudlink** 0.8.0 (MIT, [bjck/shroudlink](https://github.com/bjck/shroudlink),
+Kiln runs unmodified mods for **shroudlink** 0.9.0 (MIT, [bjck/shroudlink](https://github.com/bjck/shroudlink),
 Nexus 278) on a dedicated server: chestsort, assistants, storage, meter, gemforge (Nexus 279-283), and any mod built
-on its Rust SDK (`shroudlink-sdk`, mod ABI v1-v8). You do not need shroudlink's `steam_api64.dll` proxy, so a Steam
+on its Rust SDK (`shroudlink-sdk`, mod ABI v1-v15). You do not need shroudlink's `steam_api64.dll` proxy, so a Steam
 file check or game update no longer removes the framework.
+
+## What Kiln's build leaves out (0.9.0)
+
+shroudlink 0.9.0 added attributes, loot boosts, extra updrafts, death guards, component fields by name and raising game
+events (`HostApi` v9-v15). Upstream binds them with byte patterns, struct offsets and a reflection table compiled into
+the core; Kiln's build takes every game value from Kiln's sigdb or kiln.types, and these are not there yet. So Kiln's
+build leaves them out (`upstream/server/src/kiln_unported.rs`): mods built for 0.9.0 load, those functions answer as
+upstream does with the feature off (false, 0, nothing changed), and `kiln/state/shroudlink.json` and
+`shroudlink_hooks.txt` list `attributes`, `loot`, `movement` and `death` as off with the reason. Of shroudlink's own
+mods only Ascension uses them; chestsort, assistants, storage, meter and gemforge run as before. `player_account` and
+`pay_items` (v9, v14) are in Kiln's build.
 
 ## How it works
 
@@ -227,7 +238,7 @@ self-test (`shroudlink_selftest` marker) on a Kiln lab server, build 26430253, 2
 
 The "Kiln C# equivalent" column is what a Kiln C# mod uses for the same thing. **New** marks what this work added.
 
-### Host functions (`HostApi`, ABI 8)
+### Host functions (`HostApi`, ABI 15)
 
 | shroudlink API | Kiln implementation | Kiln C# equivalent | Status / tested |
 |---|---|---|---|
@@ -254,8 +265,16 @@ The "Kiln C# equivalent" column is what a Kiln C# mod uses for the same thing. *
 | `give_items(entity, item, count)` | upstream | `Items.Give` | full; lab "give_items: 5 plant fibre created" |
 | `remove_items(entity, slot, count)` | upstream | `Items.TakeSlot` / `Take` | full; lab "remove_items: 2 removed" |
 | `world_chest_name(entity)` | upstream | `Items.ContainerName(entity)` | full; lab "world chest_name: the test chest is \"Ores\"" |
+| `player_account(player)` (v9) | upstream (the addon reports its SteamID64) | `PlayerCharacter.AccountOf(player)` | full; untested in lab (needs a player with the 0.9.0 addon) |
+| `pay_items(player, item, count)` (v14) | upstream (items feature) | `Items.Take` | full; untested in lab |
+| `attribute` / `set_attribute` (v9) | **not in Kiln's build yet**: answers false | `Attributes.Get` / `Attributes.Set` (Kiln.Combat) | off, reason in `shroudlink.json` |
+| `set_loot_boost` (v9) | **not in Kiln's build yet**: answers false | none yet | off |
+| `set_movement`, `set_updraft_recharge` (v10, v12) | **not in Kiln's build yet**: answer false | none yet | off |
+| `read_field`, `write_field`, `field_offset` (v11) | **not in Kiln's build yet**: answer 0 / false | `Reflected.Component(entity, name)[path]` (checked against the running build) | off |
+| `set_death_guard`, `death_guard` (v13) | **not in Kiln's build yet**: answer false / 0 | none yet | off |
+| `raise_event` (v15) | **not in Kiln's build yet**: answers false | none yet | off |
 
-### What a mod exports (`ModDecl` v1-v8)
+### What a mod exports (`ModDecl` v1-v15)
 
 | shroudlink API | Kiln implementation | Kiln C# equivalent | Status / tested |
 |---|---|---|---|
@@ -304,7 +323,7 @@ without a Kiln C# equivalent.
 
 ## Tests
 
-- `native/plugins/shroudlink/build.sh --test` (with `SHROUDLINK_SRC=<clone of v0.8.0>` to build the example mod):
+- `native/plugins/shroudlink/build.sh --test` (with `SHROUDLINK_SRC=<clone of v0.9.0>` to build the example mod):
   upstream's host tests plus Kiln's (profile rules, roots, EML detection, loading a real mod from a profile root).
   The example-DLL tests can silently skip if `hello_mod.dll` is absent beside the test executable's `deps` folder;
   check `--nocapture` output for `skipped: build hello_mod first`, especially with a separate Cargo build directory.

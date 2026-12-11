@@ -31,6 +31,14 @@ pub enum Feature {
     Buffs,
     /// creating and removing items for mods (`server/src/items.rs`)
     Items,
+    /// reading and writing attributes (Level, Strength_Base, DamageMod …) for mods
+    Attributes,
+    /// better loot rolls for mods (`server/src/loot.rs`)
+    Loot,
+    /// movement abilities for mods: extra updrafts (`server/src/movement.rs`)
+    Movement,
+    /// one-shot saves from death for mods (`server/src/death.rs`)
+    Death,
 }
 
 impl Feature {
@@ -43,6 +51,10 @@ impl Feature {
             Feature::GameEvents => "game_events",
             Feature::Buffs => "buffs",
             Feature::Items => "items",
+            Feature::Attributes => "attributes",
+            Feature::Loot => "loot",
+            Feature::Movement => "movement",
+            Feature::Death => "death",
         }
     }
 }
@@ -98,6 +110,27 @@ pub const POINTS: &[HookPoint] = &[
     // FUN_1401b3c00(out, ctx, slot, count, clear): takes items out of a slot
     // kiln-game-value: kept: upstream shroudlink's standalone build only (cfg not kiln); Kiln's build resolves sigdb shroudlink/take_items (pr-s5-plugins review)
     HookPoint { name: "take_items", feature: Feature::Items, #[cfg(not(feature = "kiln"))] signature: "40 53 55 57 41 54 41 56 48 83 EC 60" },
+    // FUN_140986f90(out, attrId, registry): an attribute slot's entry in the registry
+    // kiln-game-value: kept: upstream shroudlink's standalone build only (cfg not kiln); Kiln's build leaves attributes out (kiln_unported.rs)
+    HookPoint { name: "attr_lookup", feature: Feature::Attributes, #[cfg(not(feature = "kiln"))] signature: "89 54 24 10 53 48 83 EC 20 48 8B D9 48 8D 54 24 38 49 8D 48 68" },
+    // FUN_140197fa0(comp, registry, u32 value, attrId): sets a u32 slot, then its call 2 recomputes the component
+    // kiln-game-value: kept: upstream shroudlink's standalone build only (cfg not kiln); Kiln's build leaves attributes out (kiln_unported.rs)
+    HookPoint { name: "attr_set_u32", feature: Feature::Attributes, #[cfg(not(feature = "kiln"))] signature: "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 41 8B F0 48 8B FA 4C 8B C2 48 8B D9 41 8B D1 48 8D 4C 24 20 E8 ?? ?? ?? ?? 0F B6 4C 24 20 84 C9 74 ?? 33 C0 84 C9 75 ?? EB ?? 48 8B 44 24 28 0F B7 40 0C 0F B7 D0 48 85 DB 74 ?? F6 43 06 01 74 ?? 0F B7 4B 04 48 03 CB 89 34 91" },
+    // FUN_140111ef0(comp, registry, f32 value, attrId): sets a float slot and recomputes
+    // kiln-game-value: kept: upstream shroudlink's standalone build only (cfg not kiln); Kiln's build leaves attributes out (kiln_unported.rs)
+    HookPoint { name: "attr_set_f32", feature: Feature::Attributes, #[cfg(not(feature = "kiln"))] signature: "48 89 5C 24 08 57 48 83 EC 40 48 8B FA 0F 29 74 24 30 48 8B D9 4C 8B C2 41 8B D1 48 8D 4C 24 20 0F 28 F2 E8 ?? ?? ?? ?? 0F B6 4C 24 20 84 C9 74 ?? 33 C0 84 C9 75 ?? EB ?? 48 8B 44 24 28 0F B7 40 0C 0F B7 D0 48 85 DB 74 ?? F6 43 06 01 74 ?? 0F B7 4B 04 48 03 CB F3 0F 11 34 91" },
+    // FUN_140166180(slot, item, gen, rarity): one rolled slot (+0 item, +4 count, +6 rarity, +8 level)
+    // kiln-game-value: kept: upstream shroudlink's standalone build only (cfg not kiln); Kiln's build leaves loot out (kiln_unported.rs)
+    HookPoint { name: "loot_slot", feature: Feature::Loot, #[cfg(not(feature = "kiln"))] signature: "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 4D 8B 58 10" },
+    // FUN_140166d60(out, gen, lootSys, defaults, req): the generator state of every loot roll
+    // kiln-game-value: kept: upstream shroudlink's standalone build only (cfg not kiln); Kiln's build leaves loot out (kiln_unported.rs)
+    HookPoint { name: "loot_gen_init", feature: Feature::Loot, #[cfg(not(feature = "kiln"))] signature: "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 48 8B 7C 24 60" },
+    // FUN_14008a5a0(system): the death system (health below 1: Dead, EntityDiedEvent)
+    // kiln-game-value: kept: upstream shroudlink's standalone build only (cfg not kiln); Kiln's build leaves death out (kiln_unported.rs)
+    HookPoint { name: "death_system", feature: Feature::Death, #[cfg(not(feature = "kiln"))] signature: "40 55 56 48 8D 6C 24 E8 48 81 EC 18 01 00 00 41 B8 88 00 00 00" },
+    // FUN_1400ca7c0(system): the glider system (updrafts), the same code as the client's
+    // kiln-game-value: kept: upstream shroudlink's standalone build only (cfg not kiln); Kiln's build leaves movement out (kiln_unported.rs)
+    HookPoint { name: "glider", feature: Feature::Movement, #[cfg(not(feature = "kiln"))] signature: "48 89 4C 24 08 55 53 48 8D AC 24 C8 F5 FF FF 48 81 EC 38 0B 00 00 41 B8 C8 05 00 00 48 8D 55 F0 48 8B D9 E8" },
     // FUN_14003aba0(ctx): zeroes an inventory context
     // kiln-game-value: kept: upstream shroudlink's standalone build only (cfg not kiln); Kiln's build resolves sigdb shroudlink/init_ctx (pr-s5-plugins review)
     HookPoint { name: "init_ctx", feature: Feature::WorldContext, #[cfg(not(feature = "kiln"))] signature: "33 D2 33 C0 48 89 11 48 89 51 08 48 89 51 10 48 89 51 18 48 89 51 20 48 89 51 28 48 89 51 30 48 89 51 38 48 89 51 40 48 89 51 48 48 89 51 50 48 89 51 58 48 89 51 60 48 89 51 68 48 89 51 70 48 89 51 78 48 89 81 80 00 00 00" },
@@ -150,7 +183,7 @@ pub fn scan(module: &Module) {
     #[cfg(feature = "kiln")]
     let lookup = {
         let _ = module;
-        |p: &HookPoint| crate::kiln::symbol(&sigdb_name(p))
+        |p: &HookPoint| kiln_lookup(p, crate::kiln::symbol)
     };
     let found = lookup_all_with(|p| if broken.contains(&p.name) { Err("broken by the self-test".to_string()) } else { lookup(p) });
     let _ = REGISTRY.set(std::sync::Mutex::new(Registry { found, disabled: BTreeMap::new() }));
@@ -162,6 +195,16 @@ fn sigdb_name(point: &HookPoint) -> String {
     format!("shroudlink/{}", point.name)
 }
 
+/// kiln: Kiln's build looks a hook point up by its sigdb name, except the hook points of the features it leaves out
+/// (kiln_unported.rs): those are not asked of the sigdb and say why they are off.
+#[cfg(feature = "kiln")]
+fn kiln_lookup(point: &HookPoint, symbol: impl Fn(&str) -> Result<usize, String>) -> Result<usize, String> {
+    if crate::kiln_unported::left_out(point.feature) {
+        return Err(crate::kiln_unported::REASON.to_string());
+    }
+    symbol(&sigdb_name(point))
+}
+
 /// kiln: every hook point looked up once, in POINTS' order.
 fn lookup_all_with(mut lookup: impl FnMut(&HookPoint) -> Result<usize, String>) -> BTreeMap<&'static str, Result<usize, String>> {
     POINTS.iter().map(|p| (p.name, lookup(p))).collect()
@@ -170,7 +213,7 @@ fn lookup_all_with(mut lookup: impl FnMut(&HookPoint) -> Result<usize, String>) 
 /// kiln: every hook point by its sigdb name (Kiln's build), in POINTS' order.
 #[cfg(all(feature = "kiln", test))]
 fn lookup_all(symbol: impl Fn(&str) -> Result<usize, String>) -> BTreeMap<&'static str, Result<usize, String>> {
-    lookup_all_with(|p| symbol(&sigdb_name(p)))
+    lookup_all_with(|p| kiln_lookup(p, &symbol))
 }
 
 /// kiln: the missing hook points of a feature, `name: reason` each, in POINTS' order.
@@ -203,7 +246,7 @@ pub fn disable(feature: Feature, reason: String) {
     registry().disabled.insert(feature, reason);
 }
 
-pub const FEATURES: &[Feature] = &[Feature::Channel, Feature::Inventory, Feature::MoveAll, Feature::GameEvents, Feature::WorldContext, Feature::Buffs, Feature::Items];
+pub const FEATURES: &[Feature] = &[Feature::Channel, Feature::Inventory, Feature::MoveAll, Feature::GameEvents, Feature::WorldContext, Feature::Buffs, Feature::Items, Feature::Attributes, Feature::Loot, Feature::Movement, Feature::Death];
 
 /// The features that work, for addons and mods (none before the scan, e.g. in unit tests).
 pub fn working() -> Vec<&'static str> {
@@ -303,19 +346,23 @@ mod tests {
                 Ok(0x1_4000_0000 + asked.borrow().len())
             }
         });
-        assert_eq!(*asked.borrow(), POINTS.iter().map(|p| format!("shroudlink/{}", p.name)).collect::<Vec<_>>());
+        // kiln: the left-out features' hook points (kiln_unported.rs) are not asked
+        let ported = POINTS.iter().filter(|p| !crate::kiln_unported::left_out(p.feature));
+        assert_eq!(*asked.borrow(), ported.map(|p| format!("shroudlink/{}", p.name)).collect::<Vec<_>>());
         assert_eq!(found["set_string"], Ok(0x1_4000_0001));
         for &feature in FEATURES {
             let off = missing(&found, feature);
             if feature == Feature::WorldContext {
                 assert_eq!(off, vec!["init_ctx: Kiln's sigdb has no shroudlink/init_ctx on this game build".to_string()]);
+            } else if crate::kiln_unported::left_out(feature) {
+                assert!(!off.is_empty() && off.iter().all(|why| why.ends_with(crate::kiln_unported::REASON)), "{feature:?}: {off:?}");
             } else {
                 assert!(off.is_empty(), "{feature:?}: {off:?}");
             }
         }
-        // every name resolved: every feature's hook points are there
+        // every name resolved: every ported feature's hook points are there, the left-out ones stay off
         let all = lookup_all(|_| Ok(1));
-        assert!(FEATURES.iter().all(|&f| missing(&all, f).is_empty()));
+        assert!(FEATURES.iter().all(|&f| missing(&all, f).is_empty() != crate::kiln_unported::left_out(f)));
     }
 
     #[cfg(not(feature = "kiln"))] // kiln: upstream's signatures are its standalone build's only
