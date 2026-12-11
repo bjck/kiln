@@ -1,0 +1,33 @@
+# Scratch check for the shroudlink 0.9.0 update (bjck/kiln fork only; not part of the pull request).
+name: shroudlink 0.9.0 check
+on:
+  push:
+    branches: [ci/shroudlink-0.9.0-check]
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: native/plugins/shroudlink
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Kiln build (kiln-shroudlink.dll)
+        run: cargo build --release --locked -p shroudlink-server --features kiln
+        env:
+          RUSTFLAGS: -Ctarget-feature=+crt-static
+      - name: Upstream standalone build (no kiln)
+        if: always()
+        run: cargo build --release --locked -p shroudlink-server
+      - name: Host tests, Kiln build
+        if: always()
+        run: cargo test --release --locked -p shroudlink-server -p chestsort-common --features kiln
+      - name: Host tests, standalone build
+        if: always()
+        run: cargo test --release --locked -p shroudlink-server -p chestsort-common
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -I tools/gate/game_values.py native/plugins/shroudlink
