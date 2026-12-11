@@ -15,9 +15,15 @@
 //! the hooks and mods work unchanged; the addon reaches this host through the game's
 //! own loopback.
 
+#[cfg(not(feature = "kiln"))]
+mod attributes;
 mod buffs;
 mod components;
+#[cfg(not(feature = "kiln"))]
+mod death;
 mod events;
+#[cfg(not(feature = "kiln"))]
+mod fields;
 mod game;
 mod game_events;
 mod game_api;
@@ -25,7 +31,16 @@ mod hooks;
 mod items;
 #[cfg(feature = "kiln")]
 mod kiln; // kiln: kiln_plugin_main / kiln_plugin_early (the Kiln plugin build)
+// kiln: 0.9.0's attributes, loot, movement, death and fields stay out of Kiln's build for now (kiln_unported.rs)
+#[cfg(feature = "kiln")]
+mod kiln_unported;
+#[cfg(feature = "kiln")]
+use kiln_unported::{attributes, death, fields, loot, movement};
 mod link_host;
+#[cfg(not(feature = "kiln"))]
+mod loot;
+#[cfg(not(feature = "kiln"))]
+mod movement;
 mod mods;
 mod names;
 mod plugins;
@@ -57,6 +72,15 @@ pub unsafe extern "system" fn DirectInput8Create(
     outer: *mut c_void,
 ) -> i32 {
     proxy::direct_input8_create(hinst, version, riid, out, outer)
+}
+
+/// Set once the core has placed all its hooks: the addon hooks some of the same functions
+/// in singleplayer and must do it after the core has scanned them.
+static CORE_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[no_mangle]
+pub extern "C" fn shroudlink_core_ready() -> bool {
+    CORE_READY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 // Steam crash handler interface: we provide none, crash reporting simply stays off
@@ -199,6 +223,30 @@ pub(crate) fn start(load_mods: impl FnOnce()) -> bool {
             hooks::disable(hooks::Feature::Buffs, e);
         }
     }
+    // kiln: not in Kiln's build yet; hooks::scan already turned them off with kiln_unported::REASON
+    #[cfg(not(feature = "kiln"))]
+    {
+        if hooks::available(hooks::Feature::Attributes) {
+            if let Err(e) = attributes::install(&module) {
+                hooks::disable(hooks::Feature::Attributes, e);
+            }
+        }
+        if hooks::available(hooks::Feature::Loot) {
+            if let Err(e) = loot::install() {
+                hooks::disable(hooks::Feature::Loot, e);
+            }
+        }
+        if hooks::available(hooks::Feature::Movement) {
+            if let Err(e) = movement::install() {
+                hooks::disable(hooks::Feature::Movement, e);
+            }
+        }
+        if hooks::available(hooks::Feature::Death) {
+            if let Err(e) = death::install() {
+                hooks::disable(hooks::Feature::Death, e);
+            }
+        }
+    }
     selftest::install();
     if hooks::available(hooks::Feature::GameEvents) {
         if let Err(e) = game_events::install() {
@@ -214,6 +262,7 @@ pub(crate) fn start(load_mods: impl FnOnce()) -> bool {
         }
     }
     hooks::report(&module);
+    CORE_READY.store(true, std::sync::atomic::Ordering::Relaxed);
     true
 }
 

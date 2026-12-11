@@ -1,6 +1,7 @@
 # Kiln changes to shroudlink
 
-`upstream/` is [bjck/shroudlink](https://github.com/bjck/shroudlink) v0.8.0 (commit `bfeebd07`, MIT, `LICENSE`):
+`upstream/` is [bjck/shroudlink](https://github.com/bjck/shroudlink) v0.9.0 plus its component tables for game build
+27235125 (commit `821210f`, MIT, `LICENSE`; before: v0.8.0, commit `bfeebd07`):
 the crates `server`, `common`, `link` and `sdk` from its `mod/` workspace, and its `Cargo.lock`. Every change is
 marked `kiln:` in the code. Without the cargo feature `kiln` the server crate builds as upstream's
 `steam_api64.dll` proxy again; `../build.sh` builds it with `--features kiln` as `kiln-shroudlink.dll`.
@@ -104,5 +105,27 @@ The enclosing workspace enables `Win32_Storage_FileSystem` and `Win32_Security` 
 `../build.sh --test` also includes the common crate's tests. `../src/guard.c` and `../tests/nearby/` are Kiln's own
 integration code/tests outside the vendored crates.
 
-Updating: copy the four crates and `Cargo.lock` of the new tag over `upstream/`, re-apply the `kiln:` changes (they
-are small and local), run `../build.sh --test` and the lab self-test (docs/kiln/engines/shroudlink.md).
+Update to 0.9.0 (commit `821210f`, marked `kiln:`). The four crates were three-way merged (base `bfeebd07`, Kiln's
+copy, `821210f`): 10 files merged cleanly, 8 are new, 5 needed a hand merge. 0.9.0 adds HostApi v9-v15: attributes, loot
+boosts, extra updrafts, death guards, component fields by name, `raise_event` (Ascension's), `player_account` and
+`pay_items`.
+
+| File | Change |
+|---|---|
+| `server/src/kiln_unported.rs` | new (Kiln's own, MIT): what Kiln's build leaves out for now, attributes, loot, movement, death, component fields by name and `raise_event`. Upstream binds them with byte patterns, struct offsets and `component_fields.tsv` compiled in; Kiln's build takes game values from sigdb/kiln.types only. Their HostApi entries answer as upstream's do with the feature off (false, 0, nothing written), so 0.9.0 mods load; `FEATURES`/`REASON` turn the four features off in `shroudlink.json` and `shroudlink_hooks.txt`. Host test `left_out_features_answer_like_upstream_with_the_feature_off`. |
+| `server/src/lib.rs` | `attributes`, `death`, `fields`, `loot`, `movement` are `#[cfg(not(feature = "kiln"))]`; Kiln's build uses `kiln_unported`'s modules under the same names and skips their `install`. `start` sets upstream's new `CORE_READY` (export `shroudlink_core_ready`, for the addon in singleplayer) before returning. |
+| `server/src/hooks.rs` | 0.9.0's seven hook points (`attr_lookup`, `attr_set_u32`, `attr_set_f32`, `loot_slot`, `loot_gen_init`, `death_system`, `glider`) with their signatures for upstream's standalone build only, like the others. Kiln's build does not ask the sigdb for a left-out feature's hook point: it is off with `kiln_unported::REASON`. Upstream's new `init_ctx` signature (build 27094742) is not taken: Kiln's standalone build keeps the old one and its `ALTERNATIVES`, and Kiln's build resolves `shroudlink/init_ctx` from the sigdb as before. |
+| `server/src/game_events.rs` | `raise_event`'s queue (`RAISED`, `append_raised`, the real `api_raise_event`) only without `kiln`; Kiln's build has an `api_raise_event` that refuses, as upstream does before its dispatch hook is installed. Its writes into the game's event queue records carry `kiln-game-value` annotations (standalone build only). |
+| `server/src/selftest.rs` | Kiln's build skips the attribute, loot boost and field-by-name checks with `kiln_unported::REASON`. |
+| `server/src/items.rs`, `server/src/game.rs` | Upstream moved `ItemInfo.flags` to +0x5dc (build 27094742); Kiln's build keeps reading it from the sigdb (`items/item.flags`), the standalone build uses upstream's new `ITEM_FLAGS`. Upstream's new `pay` (HostApi v14) checks the item with `plain` at the flags offset `install` resolved, as give does. |
+| `common/src/scan.rs` | Upstream split `find` into `find_all` (several copies of a template); Kiln's empty-pattern check and exe-file fallback stay in `find`, the pattern parser is shared (`pattern_bytes`). |
+| `common/Cargo.toml`, `common/src/lib.rs`, `server/Cargo.toml` | feature `kiln` in the common crate (the server's `kiln` turns it on): common's `movement` (the extra-updraft rule, layouts compiled in) only without it. |
+| `../../../../tools/gate/game_values.tsv` | whole-file `kept` rows for the left-out modules (`#[cfg(not(feature = "kiln"))]`, not in kiln-shroudlink.dll). |
+
+Not updated: the client-menu bridge recipe (`../client-bridge`) still anchors on 0.8.0's client source, and Kiln's
+addon test harness follows that source too.
+
+Updating: three-way merge the four crates of the new tag into `upstream/` (base: the commit named above), keep the
+`kiln:` changes, keep compiled-in game values out of Kiln's build (`python3 -I tools/gate/game_values.py
+native/plugins/shroudlink`), bump `version` in `../Cargo.toml` and `cargo update --workspace`, then run
+`../build.sh --test` and the lab self-test (docs/kiln/engines/shroudlink.md).
