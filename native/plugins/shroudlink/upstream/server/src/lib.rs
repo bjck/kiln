@@ -17,13 +17,24 @@
 
 #[cfg(not(feature = "kiln"))]
 mod attributes;
+// kiln: Kiln's build reads attributes through kiln.attributes and writes them with the game's own setters
+#[cfg(feature = "kiln")]
+#[path = "kiln_attributes.rs"]
+mod attributes;
 mod buffs;
 mod components;
 #[cfg(not(feature = "kiln"))]
 mod death;
+// kiln: death guards through kiln.decisions and kiln.combat, no hook of shroudlink's own (kiln_death.rs)
+#[cfg(feature = "kiln")]
+#[path = "kiln_death.rs"]
+mod death;
 mod events;
 #[cfg(not(feature = "kiln"))]
 mod fields;
+#[cfg(feature = "kiln")]
+#[path = "kiln_fields.rs"]
+mod fields; // kiln: component fields by name from kiln.types (Kiln's own)
 mod game;
 mod game_events;
 mod game_api;
@@ -31,13 +42,18 @@ mod hooks;
 mod items;
 #[cfg(feature = "kiln")]
 mod kiln; // kiln: kiln_plugin_main / kiln_plugin_early (the Kiln plugin build)
-// kiln: 0.9.0's attributes, loot, movement, death and fields stay out of Kiln's build for now (kiln_unported.rs)
 #[cfg(feature = "kiln")]
-mod kiln_unported;
+mod kiln_svc; // kiln: the Kiln services the 0.9.0 ports use (sigdb constants, tick, kiln.types)
+// kiln: movement through a kiln.world wrap of player_control_action_sequence, layout from kiln.types
 #[cfg(feature = "kiln")]
-use kiln_unported::{attributes, death, fields, loot, movement};
+#[path = "kiln_movement.rs"]
+mod movement;
 mod link_host;
 #[cfg(not(feature = "kiln"))]
+mod loot;
+// kiln: the loot boost's hook points and offsets from Kiln's sigdb (kiln_loot.rs)
+#[cfg(feature = "kiln")]
+#[path = "kiln_loot.rs"]
 mod loot;
 #[cfg(not(feature = "kiln"))]
 mod movement;
@@ -223,28 +239,28 @@ pub(crate) fn start(load_mods: impl FnOnce()) -> bool {
             hooks::disable(hooks::Feature::Buffs, e);
         }
     }
-    // kiln: not in Kiln's build yet; hooks::scan already turned them off with kiln_unported::REASON
-    #[cfg(not(feature = "kiln"))]
-    {
-        if hooks::available(hooks::Feature::Attributes) {
-            if let Err(e) = attributes::install(&module) {
-                hooks::disable(hooks::Feature::Attributes, e);
-            }
+    // kiln: in Kiln's build too (kiln_attributes.rs)
+    if hooks::available(hooks::Feature::Attributes) {
+        if let Err(e) = attributes::install(&module) {
+            hooks::disable(hooks::Feature::Attributes, e);
         }
-        if hooks::available(hooks::Feature::Loot) {
-            if let Err(e) = loot::install() {
-                hooks::disable(hooks::Feature::Loot, e);
-            }
+    }
+    // kiln: in both builds (Kiln's: kiln_loot.rs)
+    if hooks::available(hooks::Feature::Loot) {
+        if let Err(e) = loot::install() {
+            hooks::disable(hooks::Feature::Loot, e);
         }
-        if hooks::available(hooks::Feature::Movement) {
-            if let Err(e) = movement::install() {
-                hooks::disable(hooks::Feature::Movement, e);
-            }
+    }
+    // kiln: in both builds (Kiln's: kiln_movement.rs, a kiln.world wrap with no hook point)
+    if hooks::available(hooks::Feature::Movement) {
+        if let Err(e) = movement::install() {
+            hooks::disable(hooks::Feature::Movement, e);
         }
-        if hooks::available(hooks::Feature::Death) {
-            if let Err(e) = death::install() {
-                hooks::disable(hooks::Feature::Death, e);
-            }
+    }
+    // kiln: in both builds (Kiln's: kiln_death.rs)
+    if hooks::available(hooks::Feature::Death) {
+        if let Err(e) = death::install() {
+            hooks::disable(hooks::Feature::Death, e);
         }
     }
     selftest::install();

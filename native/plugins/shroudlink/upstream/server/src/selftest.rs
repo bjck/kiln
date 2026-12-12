@@ -263,6 +263,40 @@ unsafe fn run(ctx: *mut Ctx) {
     write_report(&report.text);
 }
 
+/// kiln: raise_event in Kiln's build: TestEvent1 (kiln.types' type and size) is queued, a wrong size and a component
+/// are refused. kiln.types posts it at the next event dispatch, after this report: the count so far is INFO, and the
+/// log says "kiln.types posted the first raised TestEvent1".
+#[cfg(feature = "kiln")]
+fn raise_tests(report: &mut Report, component: &[u8]) {
+    use crate::game_events::{api_raise_event, posted};
+    if !hooks::available(Feature::GameEvents) {
+        report.skip("raise_event", "feature game_events is off");
+        return;
+    }
+    let Some(t) = crate::kiln_svc::types() else {
+        report.skip("raise_event", "Kiln has no kiln.types, which Kiln's build takes event types from");
+        return;
+    };
+    let Some(event) = t.by_name("keen::ecs::TestEvent1").and_then(|e| t.info(e)) else {
+        report.skip("raise_event", "kiln.types has no keen::ecs::TestEvent1 on this build");
+        return;
+    };
+    let (hash, size) = (event.hash, event.type_size as usize);
+    let data = vec![0u8; size + 1];
+    let (accepted, wrong_size, not_event) = unsafe {
+        (
+            api_raise_event(hash, data.as_ptr(), size),
+            api_raise_event(hash, data.as_ptr(), size + 1),
+            api_raise_event(crate::components::hash::CURRENT_TRANSFORM, component.as_ptr(), component.len()),
+        )
+    };
+    report.check(
+        "raise_event",
+        if accepted && !wrong_size && !not_event { Ok(format!("TestEvent1 ({size} bytes) queued; wrong size and a component refused")) } else { Err(format!("TestEvent1 {accepted}, wrong size {wrong_size}, CurrentTransform {not_event}")) },
+    );
+    let _ = writeln!(report.text, "INFO raise_event: {} TestEvent1 posted by kiln.types so far (it posts at the next event dispatch)", posted(hash));
+}
+
 /// Research lines for the assistants mod: every loaded production station and NPC with
 /// the state the mod reads (`ecs::FactoryStation`, `ecs::Crafting`, `ecs::NetworkFuel`,
 /// `ecs::ActiveNpcState`). Without players only the world around spawn is loaded.
@@ -299,7 +333,6 @@ fn research_production(report: &mut Report, around: u32) {
 
 /// HostApi v9: attributes of NPCs loaded around `around`, written through the game's own
 /// setters and recomputed by its formulas; every value is put back afterwards.
-#[cfg(not(feature = "kiln"))] // kiln: not in Kiln's build yet (kiln_unported.rs)
 fn attribute_tests(report: &mut Report, around: u32, player: u32) {
     use crate::attributes::{self, Kind};
     use shroudlink_sdk::attr;
@@ -307,18 +340,47 @@ fn attribute_tests(report: &mut Report, around: u32, player: u32) {
         report.skip("attributes", "feature attributes is off");
         return;
     }
+    // kiln: Kiln's attribute services answer on the server world's tick thread only; the self-test runs in a world system
+    #[cfg(feature = "kiln")]
+    if !attributes::on_tick_thread() {
+        let _ = writeln!(report.text, "INFO attributes: the self-test runs off Kiln's tick thread here, so they answer as with the feature off");
+        report.skip("attribute checks", &attributes::registry_problem());
+        let refused = attributes::set(player, attr::LEVEL, 1.0);
+        report.check("attribute refuses player Level", match refused { Err(e) if e.contains("saved with the character") => Ok("not written".into()), other => Err(format!("{other:?}")) });
+        return;
+    }
+    #[cfg(not(feature = "kiln"))]
     report.check("attribute registry", if attributes::registry_known() { Ok("passed by the game's own lookups".into()) } else { Err("not seen yet".into()) });
+    // kiln: the world's impact::AttributeRegistry singleton, and kiln.attributes ready
+    #[cfg(feature = "kiln")]
+    report.check("attribute registry", if attributes::registry_known() { Ok("the server world's singleton, kiln.attributes ready".into()) } else { Err(attributes::registry_problem()) });
     let hash = |name: &str| shroudlink_sdk::components::hash_of(name).unwrap_or(0);
+    let with = |group: &str| crate::world::entities_near(around, 1e7, hash(group)).into_iter().find(|&e| !crate::world::players().contains(&e));
     let slots = [(attr::LEVEL, "Level", Kind::U32), (attr::STRENGTH_BASE, "Strength", Kind::S32), (attr::DAMAGEMOD_ADDER, "DamageMod", Kind::F32)];
+    #[cfg_attr(not(feature = "kiln"), allow(unused_mut))]
+    let mut untested: Vec<&str> = Vec::new();
     let wrong: Vec<String> = slots
         .iter()
-        .filter_map(|&(id, group, kind)| match attributes::slot(id) {
-            Some(s) if s.component == hash(group) && s.kind == kind => None,
-            other => Some(format!("{id:#010x}: {other:?}")),
+        .filter_map(|&(id, group, kind)| {
+            #[cfg(not(feature = "kiln"))]
+            let found = attributes::slot(id);
+            // kiln: kiln.attributes places a slot through an entity that carries its group
+            #[cfg(feature = "kiln")]
+            let found = match with(group) {
+                Some(npc) => attributes::slot(npc, id),
+                None => {
+                    untested.push(group);
+                    return None;
+                }
+            };
+            match found {
+                Some(s) if s.component == hash(group) && s.kind == kind => None,
+                other => Some(format!("{id:#010x}: {other:?}")),
+            }
         })
         .collect();
-    report.check("attribute slots", if wrong.is_empty() { Ok("Level u32, Strength_Base s32, DamageMod_Adder f32, each in its group's component".into()) } else { Err(wrong.join("; ")) });
-    let with = |group: &str| crate::world::entities_near(around, 1e7, hash(group)).into_iter().find(|&e| !crate::world::players().contains(&e));
+    let untested = if untested.is_empty() { String::new() } else { format!(" (no NPC with {} loaded: not checked)", untested.join(", ")) };
+    report.check("attribute slots", if wrong.is_empty() { Ok(format!("Level u32, Strength_Base s32, DamageMod_Adder f32, each in its group's component{untested}")) } else { Err(wrong.join("; ")) });
     let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
 
     // u32: Level = clamp(Level, 0, Level_Max), so a level above the maximum comes back clamped
@@ -406,6 +468,7 @@ fn attribute_tests(report: &mut Report, around: u32, player: u32) {
         (None, None) => report.skip("attribute f32", "no NPC with a float attribute group loaded"),
     }
     // HostApi v9 loot boost: the hook is in place and takes a boost (no roll happens without players)
+    #[cfg(not(feature = "kiln"))] // kiln: Kiln's build checks the loot boost in kiln_loot_death_tests
     if hooks::available(Feature::Loot) {
         let set = unsafe { crate::loot::api_set_loot_boost(50.0, 3.0, [0.8, 1.0, 1.2, 1.3, 1.5].as_ptr()) };
         let cleared = unsafe { crate::loot::api_set_loot_boost(0.0, 0.0, std::ptr::null()) };
@@ -419,6 +482,31 @@ fn attribute_tests(report: &mut Report, around: u32, player: u32) {
 }
 
 /// Writes a stack straight into an inventory slot (test setup only).
+/// kiln: HostApi v9 loot boost and v13 death guards in Kiln's build (kiln_loot.rs, kiln_death.rs), without a player.
+#[cfg(feature = "kiln")]
+fn kiln_loot_death_tests(report: &mut Report, chest: u32) {
+    // the hooks are in place at sigdb's offsets and take a boost (no roll happens without players)
+    if hooks::available(Feature::Loot) {
+        let set = unsafe { crate::loot::api_set_loot_boost(50.0, 3.0, [0.8, 1.0, 1.2, 1.3, 1.5].as_ptr()) };
+        let cleared = unsafe { crate::loot::api_set_loot_boost(0.0, 0.0, std::ptr::null()) };
+        let layout = crate::loot::layout_text().unwrap_or_default();
+        report.check("loot boost", if set && cleared { Ok(format!("{layout}; set and cleared, {} roll(s) boosted so far", crate::loot::boosted())) } else { Err(format!("set {set}, cleared {cleared}")) });
+    } else {
+        report.skip("loot boost", "feature loot is off");
+    }
+    // a guard is armed and removed through kiln.decisions (the chest has no health: it is never eligible)
+    if hooks::available(Feature::Death) {
+        let armed = unsafe { crate::death::api_set_death_guard(chest, 0.5) };
+        let share = unsafe { crate::death::api_death_guard(chest) };
+        let removed = unsafe { crate::death::api_set_death_guard(chest, 0.0) };
+        let after = unsafe { crate::death::api_death_guard(chest) };
+        report.check("death guard", if armed && share == 0.5 && removed && after == 0.0 { Ok("armed (Kiln took the guard) and removed".into()) } else { Err(format!("armed {armed} ({share}), removed {removed} ({after})")) });
+    } else {
+        report.skip("death guard", "feature death is off");
+    }
+    report.skip("death guard save", "needs the death program to visit a guarded entity at health 0 in a later step; the self-test runs once, inside one world system, and writes its report there");
+}
+
 unsafe fn put(game: &Game, ctx: *mut Ctx, entity: u32, index: usize, item: u32, count: u32) -> Option<u64> {
     let setup = game.inventory_setup(ctx, entity)?;
     let pages = game.pages(ctx, setup);
@@ -498,8 +586,12 @@ unsafe fn inventory_tests(report: &mut Report, game: &Game, ctx: *mut Ctx, playe
     let size = crate::world::read_component(chest, crate::components::hash::CURRENT_TRANSFORM, &mut transform);
     report.check("world component read", if size == 56 { Ok(format!("CurrentTransform of the chest, {size} bytes")) } else { Err(format!("size {size}")) });
     // ---- component fields by name (HostApi v11) ----
+    // kiln: Kiln's build reads the layouts from kiln.types
+    #[cfg(feature = "kiln")]
+    let fields_known = crate::kiln_svc::types().is_some();
     #[cfg(not(feature = "kiln"))]
-    {
+    let fields_known = true;
+    if fields_known {
         let mut y = [0u8; 8];
         let read = crate::fields::read(chest, "CurrentTransform", "transform.position.y", &mut y);
         report.check(
@@ -513,10 +605,28 @@ unsafe fn inventory_tests(report: &mut Report, game: &Game, ctx: *mut Ctx, playe
             "field write by name",
             if same && !wrong_size && unknown == 0 { Ok("same value written back; wrong size and unknown field refused".into()) } else { Err(format!("write {same}, wrong size {wrong_size}, unknown {unknown}")) },
         );
+        // kiln: Ascension's FallDamage, stored as its dynamic twin, and a struct (no leaf) refused, as upstream's table
+        #[cfg(feature = "kiln")]
+        if let Some(t) = crate::kiln_svc::types() {
+            let dynamic = t.by_name("keen::ecs::DynamicFallDamage");
+            let stored = dynamic.and_then(|d| t.info(d)).map_or(0, |i| i.type_size as usize);
+            let want = dynamic.and_then(|d| t.walk(d, "fallStartAltitude")).map(|n| (n.offset as u32, n.size));
+            let (component, path) = ("FallDamage", "fallStartAltitude");
+            let (mut offset, mut size) = (0u32, 0u32);
+            let fall = crate::fields::api_field_offset(component.as_ptr(), component.len(), stored, path.as_ptr(), path.len(), &mut offset, &mut size);
+            let actor = t.size_of("keen::ecs::Actor").unwrap_or(0) as usize;
+            let not_leaf = crate::fields::field("Actor", actor, "currentAction").is_some();
+            report.check(
+                "field offset by name",
+                if fall && want == Some((offset, size)) && !not_leaf { Ok(format!("FallDamage (stored {stored}) fallStartAltitude at +{offset}, {size} bytes; Actor currentAction (a struct) refused")) } else { Err(format!("FallDamage {fall} +{offset} {size} (DynamicFallDamage {want:?}), Actor currentAction {not_leaf}")) },
+            );
+        }
+    } else {
+        report.skip("field read/write by name", "Kiln has no kiln.types, which Kiln's build reads component layouts from");
     }
-    // kiln: component fields by name are not in Kiln's build yet
+    // kiln: raise_event (HostApi v15) checks the event type and size against kiln.types
     #[cfg(feature = "kiln")]
-    report.skip("field read/write by name", crate::kiln_unported::REASON);
+    raise_tests(report, &transform[..size.min(transform.len())]);
 
     // ---- HostApi v6: exact counts, entities by component ----
     let before = ores_in_chest(&crate::world::inventory(chest));
@@ -556,11 +666,22 @@ unsafe fn inventory_tests(report: &mut Report, game: &Game, ctx: *mut Ctx, playe
     let (named, unnamed) = (name_of(chest), name_of(player));
     report.check("world chest_name", if named == "Ores" && unnamed.is_empty() { Ok("the test chest is \"Ores\", the player has no name".into()) } else { Err(format!("chest {named:?}, player {unnamed:?}")) });
     research_production(report, chest);
-    #[cfg(not(feature = "kiln"))]
     attribute_tests(report, chest, player);
-    // kiln: attributes and loot are not in Kiln's build yet
+    // kiln: the loot boost and death guards are in Kiln's build (upstream checks the loot boost in attribute_tests)
     #[cfg(feature = "kiln")]
-    report.skip("attributes, loot boost", crate::kiln_unported::REASON);
+    kiln_loot_death_tests(report, chest);
+    // kiln: movement (HostApi v10, v12) answers once kiln.world runs its Before stage; nobody glides here
+    #[cfg(feature = "kiln")]
+    {
+        match crate::movement::stage_status() {
+            Ok(stage) => {
+                let set = crate::movement::api_set_movement(player, 0, 1) && crate::movement::api_set_updraft_recharge(player, 10.0);
+                let cleared = crate::movement::api_set_movement(player, 0, 0) && crate::movement::api_set_updraft_recharge(player, 0.0);
+                report.check("movement", if set && cleared { Ok(format!("set_movement and set_updraft_recharge answer true; {stage}")) } else { Err(format!("set {set}, cleared {cleared}; {stage}")) });
+            }
+            Err(why) => report.skip("movement", &why),
+        }
+    }
     // buffs need a running impact program, which needs a real player nearby
     let _ = writeln!(report.text, "INFO buffs: feature {}, getSelf ran {} time(s) so far", if crate::hooks::available(crate::hooks::Feature::Buffs) { "on" } else { "OFF" }, crate::buffs::calls());
     FAKE_PLAYER.store(0, Ordering::SeqCst);
